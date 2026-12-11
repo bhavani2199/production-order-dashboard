@@ -1,4 +1,11 @@
 {
+  "name": "server",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "jest",
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "cors": "^2.8.6",
