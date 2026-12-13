@@ -1,0 +1,156 @@
+/* Design tokens: industrial neutral palette with high-contrast action blue and signal yellow accents. */
+:root {
+  --floor: #eef1f4;
+  --panel: #ffffff;
+  --panel-hover: #f6f8fa;
+  --ink: #1c2530;
+  --steel: #4a5b6c;
+  --steel-light: #9aa8b5;
+  --line: #d5dce3;
+  --line-strong: #a9b5c0;
+  --track: #e2e7ec;
+
+  --action: #1f5fae;
+  --action-strong: #184a87;
+  --action-tint: #e3edf9;
+  --signal: #f2c200;
+  --signal-edge: #c49d00;
+  --done: #276b43;
+  --done-tint: #e2f1e8;
+  --danger: #c0392b;
+  --danger-strong: #9e2a1f;
+  --danger-tint: #fbeceb;
+
+  --focus: #1f5fae;
+
+  --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Barlow Semi Condensed", var(--font-body);
+
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.2rem;
+  --text-2xl: 1.75rem;
+
+  --radius: 6px;
+  --page-width: 88rem;
+  --gutter: clamp(1rem, 3vw, 2rem);
+
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100vh;
+  background: var(--floor);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+h1,
+h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* Global keyboard focus ring, overridden to high-contrast yellow inside the dark header. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.app-header :focus-visible,
+.skip-link:focus-visible {
+  outline-color: var(--signal);
+}
+
+/* Suppress focus outlines when moving focus programmatically to non-interactive containers. */
+[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Buttons */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-block-size: 2.75rem; /* 44px minimum touch target */
+  padding: 0 1.1rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button--small {
+  min-block-size: 2.25rem;
+  padding: 0 0.8rem;
+  font-size: var(--text-sm);
+}
+
+.button--primary {
+  background: var(--action);
+  color: #fff;
+}
+
+.button--primary:hover {
+  background: var(--action-strong);
+}
+
+.button--quiet {
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.button--quiet:hover {
+  background: var(--panel-hover);
+  border-color: var(--steel);
+}
+
+.button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+@media (max-width: 760px) {
+  .button--small {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
