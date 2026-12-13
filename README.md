@@ -7,6 +7,12 @@ A web app for tracking manufacturing orders. You can create new orders, view the
 
 ---
 
+## Overview for Non-Technical Stakeholders
+
+Many small factories track production orders in shared spreadsheets, where someone has to work out by hand which jobs are late and which to start next. This dashboard replaces that spreadsheet with one shared list. Each order gets a priority score from 0 to 100, based on how many units it needs and how soon it is due, and the list is always sorted with the most urgent work at the top. The page shows at a glance how many orders are pending, in progress, completed or overdue. Every change saves to the server straight away, and the list reloads after each change, so planners work from the same up-to-date information instead of passing spreadsheet versions around.
+
+---
+
 ## Project Structure
 
 ```text
@@ -74,7 +80,7 @@ npm install
 npm run dev        # runs on http://localhost:5173
 ```
 
-During development, Vite forwards `/api` requests to `localhost:3000` so the frontend code doesn't hardcode the backend URL.
+During development, Vite forwards `/api` requests to `localhost:3000`, so the frontend code doesn't hardcode the backend URL.
 
 | Variable                | Default                 | Purpose                             |
 | :---------------------- | :---------------------- | :---------------------------------- |
@@ -90,7 +96,7 @@ During development, Vite forwards `/api` requests to `localhost:3000` so the fro
 | `client/` | `npm run type-check` | Runs TypeScript checks across the app and tests                   |
 | `client/` | `npm run build`      | Type-checks and builds the production bundle in `client/dist/`    |
 
-Neither test suite needs the dev server running and neither touches `orders.db`.
+Neither test suite needs the dev server running, and neither touches `orders.db`.
 
 ---
 
@@ -110,38 +116,178 @@ All errors return JSON in the format `{ "error": { "message": "...", "details": 
 
 ---
 
-## Design & Technical Notes
+## Technical Choices & How It Works
 
-- **Priority sorting on the backend:** `GET /api/orders` recalculates scores against today's date and sorts by score, due date, and ID. Whenever an order is created, updated, or deleted, the store reloads the list from the server instead of updating it manually in memory so the order is always accurate.
-- **Preventing duplicate or stale requests:**
-  - Each `loadOrders()` call tracks a request counter so a slow older response cannot overwrite a newer one.
-  - `busyId` in the table and `isSubmitting` in the form block double-clicks while a request is running.
-  - `PATCH /api/orders/:id` returns `404` if the order was already deleted.
-- **Keeping focus on busy buttons:** Instead of setting `disabled` on buttons while saving (which drops keyboard focus), buttons use `aria-disabled="true"` and ignore extra clicks in JS. After an action finishes, focus moves to a helpful spot—back to **Product name** after adding an order, to the row's next button after updating status, and to the list after deleting.
-- **Inline delete confirmation:** Clicking **Delete** highlights the row and swaps the buttons to **Yes, delete** and **Cancel**, focusing **Cancel** by default so pressing Enter twice by mistake won't delete the order. Pressing `Escape` also cancels.
-- **Container queries for layout:** `OrdersTable` switches to stacked cards based on its own width (`@container (max-width: 720px)`) rather than screen width, since the form sits next to the table on desktop. `OrderForm` uses the same pattern for its quantity and date inputs.
-- **Safe date handling:** Due dates are stored as `YYYY-MM-DD` strings and compared using `Date.UTC(year, month, day)` on both sides so time zones and daylight saving don't shift dates by a day.
-- **Accessibility:** All inputs have proper labels with errors linked via `aria-describedby` and `aria-invalid`, filter buttons use `aria-pressed`, a live region announces changes to screen readers, and status/priority always include text labels instead of relying only on color.
-- **Backend structure:** `app.js` is separated from `server.js` so Supertest can run against the Express app without opening a port. SQLite runs in WAL mode, and all SQL stays inside `orders.repository.js` using `RETURNING *`.
+### The stack
+
+- **Frontend:** a Vue 3 single-page app written in TypeScript.
+  - Components never call `fetch` directly. They call a Pinia store (`orders.store.ts`), which calls one function per endpoint (`orders.api.ts`), which all go through a single fetch wrapper (`http.ts`).
+  - I picked Pinia over Vuex because it is the official Vue 3 store, needs far less boilerplate, and infers TypeScript types without manual typing.
+- **Backend:** an Express 5 API with a layer for each job: routes, validation, a priority service, and a repository for database queries.
+  - SQLite keeps setup to `npm install`: there is no database server to install.
+  - WAL mode lets the dashboard keep reading while an order is being saved.
+
+### Practical choices
+
+- **Order queries live in one file.** All the SQL for orders is in `orders.repository.js`, and it sticks to features SQLite and PostgreSQL share, such as `RETURNING *` on inserts and updates. The functions are `async` even though `better-sqlite3` is synchronous, so the routes won't change when an async PostgreSQL driver replaces it. Seeding and the health check run a few small queries of their own.
+- **The server calculates priority.** `GET /api/orders` recalculates every score against today's date and sorts by score, then due date, then ID. After any create, status change or delete, the frontend reloads the list rather than editing it in memory. The sorting rule exists in one place, and scores never go stale.
+- **Slow, overlapping responses are ignored.**
+  - Each `loadOrders()` call gets an increasing request number, and only the latest one may update the list, so an older response that arrives late can't overwrite newer data.
+  - `busyId` in the table and `isSubmitting` in the form ignore extra clicks while a save is in progress.
+- **Container queries.** The table turns into stacked cards when its own width drops below 720px (`@container`), not when the window does. On desktop the form sits next to the table, so a wider window can leave the table less room. The form uses the same approach for its quantity and due-date row.
+- **Calendar dates.** Due dates are plain `YYYY-MM-DD` strings. Days are counted with `Date.UTC(year, month, day)` on both the server and the client, so time zones and daylight saving can't move a date by a day.
+- **Keyboard and screen-reader support:**
+  - **Busy buttons stay focusable.** While saving, buttons use `aria-disabled="true"` plus a check in code, instead of `disabled`, which would drop keyboard focus. When the save finishes, focus moves somewhere useful: "Product name" after adding an order, the row's next button after a status change, and the list after a delete.
+  - **Inline delete confirm.** Delete turns the row red and swaps its buttons for **Yes, delete** and **Cancel**. Focus lands on Cancel, so pressing Enter twice by accident keeps the order. Escape also cancels.
+  - **Other basics:** every input has a real label, with errors linked through `aria-describedby`, and filter buttons use `aria-pressed`. A live region announces creates, status changes and deletes, and status and priority are always written out, not shown by colour alone.
 
 ---
 
-## Development Notes & Fixes
+## Future Scalability & Next Steps
 
-During development, I used AI tools to help draft initial code, test cases, and explanations for concepts like SQLite WAL mode, Pinia's `storeToRefs`, CSS container queries, and `aria-disabled` focus handling.
+The current version handles a few thousand orders comfortably. If volume grew well beyond that, or several factories used it, this is what I would change, roughly in this order.
 
-### Verification steps I ran
+**Database**
 
-- Reviewed all backend and frontend files before committing to check how routes, SQL queries, store actions, and components connect.
-- Tested all API endpoints manually with `curl` and inspected the SQLite database directly after creating, updating, and deleting orders.
-- Tested the UI across mobile and desktop screen sizes in the browser, including keyboard navigation (`Tab`, `Enter`, `Escape`).
-- Ran both test suites (41 Jest tests on the backend, 31 Vitest tests on the frontend) and temporarily broke a few features locally to verify the tests caught them.
+- Move from the single SQLite file to PostgreSQL, which handles many people saving at the same time.
+- Because order queries live in `orders.repository.js`, the switch is mostly confined to that file and `schema.sql`:
+  - `?` placeholders become `$1`, `$2`, …
+  - `INTEGER PRIMARY KEY` becomes an identity column
+  - `due_date` becomes a real `DATE`
+- Add a composite index on `(status, due_date)`, matching the most common query: open orders by status, soonest first.
 
-### Bugs found and fixed along the way
+**API and frontend**
 
-- **Completed orders scoring 100:** Caught this while checking the database records; updated the scoring logic so completed orders always return `0`.
-- **Status casing mismatch:** Standardized `In Progress` across the SQL schema, seed file, and validation, while letting the API accept any capitalization.
-- **Quantity field validation bug:** Found during browser testing that `v-model` on `type="number"` converted values to numbers early and broke validation; switched to `type="text"` with `inputmode="numeric"`.
-- **Table overflow on wide screens:** Fixed row clipping at 1280px by switching to container queries (`@container`) and removing `display: flex` from `<td>`.
-- **502 error when backend is offline:** Updated the fetch helper so Vite's `502 Bad Gateway` response shows `"Can't reach the order server"` instead of a raw proxy error.
-- **Summary counts dropping to 0 when filtering:** Updated the Pinia store to fetch all orders once and filter on the client so the status counts stay accurate across filter tabs.
+- **Paging.** Add `limit` and `offset` to `GET /api/orders` instead of returning every row.
+  - Once the frontend no longer holds every order, filtering moves back to the server (`?status=` already exists).
+  - The summary counts would need their own small endpoint.
+- **Saving.** Re-fetching the whole list after each save would also give way to updating just the changed row.
+- **Login.** Add authentication with JWTs, so only authorised planners can create, change or delete orders.
+
+**Separating services**
+
+- If this grows into a wider ERP, Order Management could become its own API service, with its own database.
+- When an order is created or completed, it would notify other services through webhooks or a simple job queue: for example, Inventory to reserve materials, or Scheduling to plan machine time.
+- I would only split it once there are real separate teams or workloads. Until then, a single well-structured service is simpler to run and debug.
+
+---
+
+## Testing Strategy
+
+The tests focus on behaviour a user or another developer depends on: the API contract, how errors are handled, and the rules that decide priority and status. They don't check layout or framework internals.
+
+**Backend: 41 Jest + Supertest tests**
+
+- **Isolation:** `tests/helpers/testApp.js` gives every test a fresh in-memory SQLite database (`:memory:`) and a fresh app. Tests run in about a second, never affect each other, and never touch `orders.db`.
+- **Real requests:** Supertest sends real HTTP requests to the Express app without starting a server, which is why `app.js` is kept separate from `server.js`.
+- **Coverage:**
+  - valid create, list, update and delete flows, including sorting, filtering, and Completed orders scoring 0
+  - validation errors (`400`), missing IDs (`404`), broken JSON and oversized bodies
+  - unknown routes, which must all return the JSON error format
+
+**Frontend: 31 Vitest + Vue Test Utils tests**
+
+- **Helper functions:** status flow, the boundaries between priority levels, and due-date maths, all with a fixed "today".
+- **The fetch wrapper**, using a fake `fetch`: JSON responses, `204`, `400` messages for each field, the dev proxy's `502` when the backend is offline, and network failures.
+- **The Pinia store**, using a faked API module: loading, keeping the old list when a reload fails, ignoring an older response that arrives last, filtering while the counts still cover every order, and save errors.
+- **Components**, rendered in jsdom:
+  - the order form's validation, focus on the first invalid field, and placing server errors next to the right field
+  - the table's Start button, and the inline delete confirm (Cancel keeps the order and returns focus, Yes deletes it)
+
+To check that the frontend tests can actually fail, the code was broken on purpose in five places during development, and a test caught each one.
+
+---
+
+## Assumptions
+
+- **One factory, no login.** This version is for a single site with trusted users, so anyone who can reach the app can create, change or delete orders.
+- **Due dates are calendar days.** Orders are due on a `YYYY-MM-DD` date, not at a specific hour or shift.
+- **Quantity weight is capped at 1,000 units.** An order of 1,000 units or more gets the full 40 quantity points, so very large orders don't drown out due dates.
+- **All active orders fit in one request.** The frontend loads every order at once and filters in the browser. That works for a few thousand orders; beyond that, paging is the next step.
+
+---
+
+## AI Usage Log
+
+I used Claude (Anthropic's AI assistant) throughout this project. The prompts below are shortened from what I actually sent. For each stage I've noted what I kept, what I changed, and what was caught during review.
+
+### 1. Architecture and database schema
+
+**Prompt:** "Before we write any database code, can you compare SQLite (`better-sqlite3` with a separate repository file for SQL) vs PostgreSQL for this project on easy local setup and handling thousands of orders… Just give me a short comparison table first and wait for me to pick one." I followed up with: "Let's go with SQLite… give me `db/schema.sql`, `db/seed.sql`, `db/index.js` and `orders/orders.service.js`."
+
+**AI Output:**
+
+- A comparison table covering setup effort, saving at the same time, query speed, and moving to PostgreSQL later.
+- After I chose SQLite: the schema with CHECK rules and indexes, 5 seed orders, `createDatabase()` with WAL mode that seeds only an empty table, and the 0–100 priority score function.
+
+**How I Used & Modified It:**
+
+- I chose SQLite so anyone cloning the repo can run it without a database server.
+- I asked for a one-command sanity check using `:memory:`. Running it, I noticed the seeded **Completed** order scored **100**, because it had a large quantity and an old due date. I had `calculatePriorityScore` take the status into account, so Completed orders now always score 0.
+- I also had the status standardised as **`In Progress`** with a capital P across the schema, seed data and service code.
+
+### 2. Backend API and priority scoring
+
+**Prompt:** "Briefly explain how Express routes and middleware work… Then please build the REST API in `server/src/`: `orders.repository.js`, `orders.validation.js`, `orders.routes.js`, `app.js` and `server.js`… with JSON error responses, and keeping `app.js` separate from `server.js` so we can write automated API tests later."
+
+**AI Output:**
+
+- A repository using `?` placeholders and `RETURNING *`, validation that returns a message per field, and routes that recalculate the score on every GET.
+- A JSON error handler for broken JSON, oversized bodies and unknown routes, plus graceful shutdown and a set of `curl` commands.
+- Later, a Jest + Supertest suite with a fresh `:memory:` database per test.
+
+**How I Used & Modified It:**
+
+- Before committing, I reviewed all five files and asked why each unfamiliar part was there: the SIGINT/SIGTERM handler, `RETURNING *` instead of a second SELECT, and which edge cases were missing.
+- I ran the `curl` commands myself against every endpoint, including the `400` and `404` cases.
+- I had the validation updated to the `In Progress` spelling.
+- For the tests, I asked for an in-memory database so they could never change my local data. All 41 pass.
+
+### 3. Frontend data layer: Pinia store and request guards
+
+**Prompt:** "Compare Pinia vs Vuex and plain Vue on scalability and TypeScript support… wait for me to confirm." Then: "Let's go with Pinia… set up the data layer first so fetch calls and state stay separate from the UI: folder structure, a Vite proxy for `/api`, and the TypeScript types, API helper and Pinia store."
+
+**AI Output:**
+
+- A folder layout (`types/`, `api/`, `stores/`), the `/api` proxy, and `http.ts` with an `ApiError` that carries a message for each field.
+- A setup store whose actions reload the list after every save, and which uses an increasing request number so a late response can't overwrite newer data.
+
+**How I Used & Modified It:**
+
+- I chose Pinia and ran the type-check.
+- I asked why the store reloads after every save instead of updating the list in memory. I decided to keep the reload, so the server stays the single source of truth for sorting.
+- While the UI was being built, a problem came up: the summary counts would have shown 0 whenever a filter was on. The store was changed to load all orders and filter in the browser.
+
+### 4. Responsive table and accessibility
+
+**Prompt:** "Build the UI components using `useOrdersStore`… clean, works on desktop and mobile, and follows accessibility basics (proper labels, keyboard navigation, clear focus states, and screen-reader announcements when statuses change)." Later: "Let's go with the inline confirm on the row, defaulting focus to Cancel."
+
+**AI Output:**
+
+- The order form, the responsive table, filter buttons, summary counts, a live region for announcements, `aria-disabled` buttons, a skip link, and loading and error states.
+- Browser checks at several screen widths.
+
+**How I Used & Modified It:**
+
+- Claude's browser checks caught three problems before I received the code:
+  - `v-model` on a `type="number"` input turned the quantity into a number and broke validation. It became a text input with `inputmode="numeric"`.
+  - The table overflowed at 1280px. It was fixed with an `@container` query, and by moving `display: flex` off the `<td>` onto a wrapper.
+  - With the backend stopped, Vite's proxy returned a plain-text `502`. The app now shows "Can't reach the order server".
+- I asked why `storeToRefs`, `@container` and `aria-disabled` were used before accepting them.
+- I replaced the browser's `window.confirm()` with an inline row confirm that focuses Cancel. I tested Cancel, Escape and "Yes, delete" myself at 1280px.
+
+### 5. Frontend test suite (Vitest)
+
+**Prompt:** "Could you go ahead and set up Vitest and write those 25 tests? Add a `"test": "vitest run"` script… Try not to change any of our existing app/component code… Keep the tests straightforward without snapshot tests."
+
+**AI Output:**
+
+- `vitest.config.ts` (reusing the Vite config, running in jsdom) and test files for the helpers, the fetch wrapper, the store, `OrderForm` and `OrdersTable`.
+- 31 tests in total, including each priority boundary as its own case.
+- To show the tests can fail, Claude broke the code in five places one at a time and confirmed a test failed each time.
+
+**How I Used & Modified It:**
+
+- I set the limits: no changes to app code, no snapshot tests, and the same `npm test` command as the backend.
+- I reviewed the tests, ran them locally, and added them to the type-check.
+- The test plan, about 25 cases written first for helpers, then the API, the store and components, was agreed before any test code was written.
