@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useOrdersStore } from "@/stores/orders.store";
 import { useAnnouncer } from "@/composables/useAnnouncer";
@@ -12,8 +12,10 @@ const store = useOrdersStore();
 const { orders, statusFilter } = storeToRefs(store);
 const { announce } = useAnnouncer();
 
-/** Tracks the active row mutation so only that row displays a saving state. */
+/** Id of the order whose button was just pressed, to show "Saving…" on that row only. */
 const busyId = ref<number | null>(null);
+/** Id of the row showing "Yes, delete / Cancel". Only one row at a time. */
+const confirmingId = ref<number | null>(null);
 const actionError = ref<string | null>(null);
 
 const root = useTemplateRef<HTMLElement>("root");
@@ -32,7 +34,8 @@ const DUE_NOTE = {
   done: "",
 } as const;
 
-// Restores keyboard focus after row updates or deletions so focus isn't lost to document.body.
+// After a row changes, put keyboard focus somewhere sensible so it isn't lost
+// when the button the user pressed disappears or the row moves.
 async function restoreFocus(orderId: number) {
   await nextTick();
   const row = root.value?.querySelector(`[data-order-id="${orderId}"]`);
@@ -63,15 +66,39 @@ async function advance(order: Order) {
   }
 }
 
-async function remove(order: Order) {
-  if (busyId.value !== null) return;
-  if (
-    !window.confirm(
-      `Delete order #${order.id} (${order.productName})? This can't be undone.`,
+// ----- Delete with an inline confirm on the row -----
+// Delete -> the row's buttons become [Yes, delete] [Cancel].
+// Focus goes to Cancel, so pressing Enter twice by accident keeps the order.
+
+function focusInRow(orderId: number, action: string) {
+  root.value
+    ?.querySelector<HTMLElement>(
+      `[data-order-id="${orderId}"] [data-action="${action}"]`,
     )
-  ) {
-    return;
-  }
+    ?.focus();
+}
+
+async function askDelete(order: Order) {
+  if (busyId.value !== null) return;
+  confirmingId.value = order.id; // any other row's confirm closes automatically
+  actionError.value = null;
+  announce(
+    `Delete order #${order.id}, ${order.productName}? Choose Yes, delete or Cancel.`,
+  );
+  await nextTick();
+  focusInRow(order.id, "cancel-delete");
+}
+
+async function cancelDelete(order: Order) {
+  if (busyId.value !== null) return;
+  confirmingId.value = null;
+  announce(`Order #${order.id} kept.`);
+  await nextTick();
+  focusInRow(order.id, "delete"); // back to the button that opened the confirm
+}
+
+async function confirmDelete(order: Order) {
+  if (busyId.value !== null) return;
 
   busyId.value = order.id;
   actionError.value = null;
@@ -82,9 +109,20 @@ async function remove(order: Order) {
     actionError.value = `Could not delete order #${order.id}. ${errorText(err)}`;
   } finally {
     busyId.value = null;
-    await restoreFocus(order.id); // Row is removed, so focus falls back to the section heading
+    confirmingId.value = null;
+    await restoreFocus(order.id); // the row is gone, so this lands on the heading
   }
 }
+
+// Close the confirm if its row disappears (filter change or a reload).
+watch(orders, (list) => {
+  if (
+    confirmingId.value !== null &&
+    !list.some((o) => o.id === confirmingId.value)
+  ) {
+    confirmingId.value = null;
+  }
+});
 
 function errorText(err: unknown) {
   return err instanceof Error ? err.message : "Try again.";
@@ -94,7 +132,7 @@ function errorText(err: unknown) {
 <template>
   <div ref="root" class="orders-wrap">
     <div class="orders">
-      <!-- tabindex="-1" allows programmatic focus on row deletion without adding a Tab stop. -->
+      <!-- tabindex="-1" lets us move focus here from code without adding a Tab stop. -->
       <h2 id="orders-title" ref="heading" class="visually-hidden" tabindex="-1">
         Orders
       </h2>
@@ -105,7 +143,11 @@ function errorText(err: unknown) {
 
       <p v-if="orders.length === 0" class="orders__empty">{{ emptyMessage }}</p>
 
-      <!-- Explicit ARIA table roles preserve screen-reader table semantics when CSS switches rows to block cards. -->
+      <!--
+        On narrow screens the CSS turns each row into a stacked card.
+        The explicit role="..." attributes keep the table readable by screen
+        readers even after the CSS changes how the rows are displayed.
+      -->
       <table
         v-else
         class="orders__table"
@@ -137,6 +179,7 @@ function errorText(err: unknown) {
             :class="{
               'is-done': order.status === 'Completed',
               'is-busy': busyId === order.id,
+              'is-confirming': confirmingId === order.id,
             }"
           >
             <td role="cell" data-label="Order" class="orders__id">
@@ -173,7 +216,41 @@ function errorText(err: unknown) {
               </span>
             </td>
             <td role="cell" class="orders__actions">
-              <div class="orders__action-group">
+              <!--
+                Confirm state: shown instead of the normal buttons. Escape cancels.
+                The red row plus "Yes, delete" asks the question visually; the
+                group label and announcement ask it for screen readers.
+              -->
+              <div
+                v-if="confirmingId === order.id"
+                class="orders__action-group orders__confirm"
+                role="group"
+                :aria-label="`Confirm deletion of order #${order.id}`"
+                @keydown.escape="cancelDelete(order)"
+              >
+                <button
+                  type="button"
+                  class="button button--danger button--small"
+                  data-action="confirm-delete"
+                  :aria-disabled="busyId === order.id"
+                  :aria-label="`Yes, delete order #${order.id}, ${order.productName}`"
+                  @click="confirmDelete(order)"
+                >
+                  {{ busyId === order.id ? "Deleting…" : "Yes, delete" }}
+                </button>
+                <button
+                  type="button"
+                  class="button button--quiet button--small"
+                  data-action="cancel-delete"
+                  :aria-disabled="busyId === order.id"
+                  :aria-label="`Cancel, keep order #${order.id}`"
+                  @click="cancelDelete(order)"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              <div v-else class="orders__action-group">
                 <button
                   v-if="advanceLabel(order.status)"
                   type="button"
@@ -193,7 +270,7 @@ function errorText(err: unknown) {
                   data-action="delete"
                   :aria-disabled="busyId === order.id"
                   :aria-label="`Delete order #${order.id}, ${order.productName}`"
-                  @click="remove(order)"
+                  @click="askDelete(order)"
                 >
                   Delete
                 </button>
@@ -207,7 +284,8 @@ function errorText(err: unknown) {
 </template>
 
 <style scoped>
-/* Container query adapts layout based on table width rather than viewport width. */
+/* The table switches to cards based on its own width (a container query),
+   not the screen width, so it works whether or not the form sits beside it. */
 .orders-wrap {
   container-type: inline-size;
 }
@@ -216,7 +294,7 @@ function errorText(err: unknown) {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  overflow-x: auto;
+  overflow-x: auto; /* safety net: scroll rather than clip if a row is ever too wide */
 }
 
 .orders__error {
@@ -299,7 +377,8 @@ function errorText(err: unknown) {
   color: var(--ink);
 }
 
-/* Inner flex wrapper keeps <td> table-cell layout intact on desktop. */
+/* Flex goes on a wrapper: display:flex on the <td> itself would stop it
+   behaving like a table cell. */
 .orders__action-group {
   display: flex;
   justify-content: flex-end;
@@ -307,6 +386,17 @@ function errorText(err: unknown) {
   white-space: nowrap;
 }
 
+/* The row being confirmed gets a red edge so it's clear which one will go. */
+.orders__table tbody tr.is-confirming {
+  background: var(--danger-tint);
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.orders__confirm {
+  align-items: center;
+}
+
+/* Finished orders fade back so open work stands out. */
 .is-done .orders__product,
 .is-done .orders__due,
 .is-done .num {
@@ -317,7 +407,7 @@ function errorText(err: unknown) {
   opacity: 0.6;
 }
 
-/* Narrow container: stack each table row into a labeled card. */
+/* ----- Narrow space: each row becomes a card ----- */
 @container (max-width: 720px) {
   .orders {
     background: transparent;
@@ -325,6 +415,7 @@ function errorText(err: unknown) {
     overflow: visible;
   }
 
+  /* Hide the header row visually; the data-label on each cell replaces it. */
   .orders__table thead {
     position: absolute;
     inline-size: 1px;
@@ -358,6 +449,7 @@ function errorText(err: unknown) {
     padding: 0.2rem 0;
   }
 
+  /* Label on the left, value on the right. */
   .orders__table td[data-label] {
     display: grid;
     grid-template-columns: 5.5rem minmax(0, 1fr);
@@ -375,6 +467,7 @@ function errorText(err: unknown) {
     justify-self: start;
   }
 
+  /* The id and product name form the card's heading. */
   .orders__table td.orders__id {
     display: block;
     font-size: var(--text-sm);
@@ -409,6 +502,10 @@ function errorText(err: unknown) {
 
   .orders__action-group .button {
     flex: 1;
+  }
+
+  .orders__table tbody tr.is-confirming {
+    border-color: var(--danger);
   }
 }
 </style>

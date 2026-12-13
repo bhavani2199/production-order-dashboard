@@ -1,4 +1,5 @@
-/* Design tokens: industrial neutral palette with high-contrast action blue and signal yellow accents. */
+/* Design tokens: a factory-floor palette. Concrete greys and graphite for the
+   room, industrial blue for actions, signal yellow saved for what's urgent. */
 :root {
   --floor: #eef1f4;
   --panel: #ffffff;
@@ -26,6 +27,7 @@
   --font-body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Barlow Semi Condensed", var(--font-body);
 
+  /* Type scale (~1.2 ratio) */
   --text-sm: 0.875rem;
   --text-base: 1rem;
   --text-lg: 1.2rem;
@@ -65,7 +67,8 @@ h2 {
   line-height: 1.2;
 }
 
-/* Global keyboard focus ring, overridden to high-contrast yellow inside the dark header. */
+/* One clear focus style for everything that can be focused with the keyboard.
+   The white inner ring keeps it visible on dark and coloured backgrounds. */
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
@@ -76,11 +79,12 @@ h2 {
   outline-color: var(--signal);
 }
 
-/* Suppress focus outlines when moving focus programmatically to non-interactive containers. */
+/* Elements focused from code (like a heading) don't need a ring. */
 [tabindex="-1"]:focus {
   outline: none;
 }
 
+/* Visible only to screen readers. */
 .visually-hidden {
   position: absolute !important;
   inline-size: 1px;
@@ -93,13 +97,13 @@ h2 {
   border: 0;
 }
 
-/* Buttons */
+/* ----- Buttons ----- */
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  min-block-size: 2.75rem; /* 44px minimum touch target */
+  min-block-size: 2.75rem; /* comfortable touch target */
   padding: 0 1.1rem;
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -122,6 +126,15 @@ h2 {
 
 .button--primary:hover {
   background: var(--action-strong);
+}
+
+.button--danger {
+  background: var(--danger-strong);
+  color: #fff;
+}
+
+.button--danger:hover {
+  background: #7f2118;
 }
 
 .button--quiet {
